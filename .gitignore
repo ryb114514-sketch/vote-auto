@@ -1,0 +1,23 @@
+# 运行时产物（云端在 Actions 里生成，不入库）
+autolike.log
+autolike_state.json
+autolike.pid
+autolike.stop
+autolike_round*.png
+gui_error.log
+data/
+docs/state.json
+docs/log.txt
+
+# 本地面板 / 调试残留
+__pycache__/
+*.pyc
+panel_*.png
+gui_*.png
+专业评委名单.csv
+
+# 部署辅助与打包产物
+vote-cloud.zip
+面板预览.png
+cloud/gh_device_login.py
+guitest.py

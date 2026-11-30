@@ -1,0 +1,127 @@
+name: vote
+
+# 免服务器方案：GitHub 每次跑 config.json 里设定的轮数，跑完把状态回写到 data 分支，
+# 面板（GitHub Pages）读 data 分支显示票数与日志。
+#
+# 免费额度说明（重要）：
+#   * 公开仓库 → runner 分钟数不限，这个 cron 可以一直跑
+#   * 私有仓库 → 每月 2000 分钟。本任务每 5 分钟一次、每次约 4 分钟，约合
+#                66 分钟/天，超过 2000 分钟/月会被停掉。私有仓库请把 cron
+#                改成 "*/20 * * * *"（每 20 分钟一批）。
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "本次跑几轮（留空则用 config.json 的 rounds）"
+        default: ""
+        required: false
+
+permissions:
+  contents: write
+  actions: write          # 达到目标票数后自动停用本工作流
+
+# 上一批没跑完不叠加新任务，避免多个浏览器抢同一份 profile
+concurrency:
+  group: vote-loop
+  cancel-in-progress: false
+
+jobs:
+  vote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装 Chromium
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: 环境检查
+        run: |
+          echo "CHROME_PATH=${{ steps.chrome.outputs.chrome-path }}" >> $GITHUB_ENV
+          "${{ steps.chrome.outputs.chrome-path }}" --version || true
+          python -c "import sys;print('python', sys.version)"
+          echo "--- 出口 IP 归属（站点有 300 米地理围栏，这项决定能不能跑）---"
+          curl -s --max-time 10 https://ipinfo.io/json || echo "(ipinfo 不可用)"
+          echo "--- 当前配置 ---"
+          cat config.json || true
+
+      - name: 恢复累计数据
+        run: |
+          mkdir -p data
+          if git fetch --depth=1 origin data 2>/dev/null; then
+            git show FETCH_HEAD:state.json > data/state.json 2>/dev/null || true
+            echo "已恢复历史状态："; cat data/state.json || true
+          else
+            echo "首次运行，无历史状态"
+          fi
+
+      - name: 投票
+        id: vote
+        env:
+          RUN_BUDGET_SEC: "720"
+          # 投票页地址从 Secret 注入，仓库里不写分享码
+          VOTE_URL: ${{ secrets.VOTE_URL }}
+          VOTE_URL_TMPL: ${{ secrets.VOTE_URL_TMPL }}
+        run: |
+          set +e
+          if [ -z "$VOTE_URL" ]; then
+            echo "::error::缺少 Secret VOTE_URL，请在 Settings → Secrets 里配置投票页完整地址"
+            exit 1
+          fi
+          echo "目标地址已注入（长度 ${#VOTE_URL}）"
+          EXTRA=""
+          if [ -n "${{ github.event.inputs.rounds }}" ]; then
+            EXTRA="--rounds ${{ github.event.inputs.rounds }}"
+          fi
+          python cloud/run_cycle.py $EXTRA
+          code=$?
+          echo "退出码：$code（0=正常 2=全失败 4=已达目标）"
+          if [ "$code" = "4" ]; then
+            echo "reached=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit $code
+
+      - name: 回写状态到 data 分支
+        if: always()
+        run: |
+          test -f data/state.json || { echo "无状态文件，跳过回写"; exit 0; }
+          cd data
+          git init -q -b data
+          git config user.name  "vote-bot"
+          git config user.email "vote-bot@users.noreply.github.com"
+          git add -A
+          git commit -qm "data: $(date -u +%FT%TZ)"
+          git push -q -f \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+            data
+          echo "已回写"
+
+      - name: 达到目标票数 → 停用定时任务
+        if: steps.vote.outputs.reached == 'true'
+        run: |
+          curl -sS -X PUT \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/vote.yml/disable"
+          echo ""
+          echo "已停用定时任务（目标达成）"
+
+      - name: 失败时保留日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vote-log
+          path: |
+            autolike.log
+            data/log.txt
+          if-no-files-found: ignore
