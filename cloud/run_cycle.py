@@ -143,12 +143,20 @@ def main():
             cmd += ["--target-votes", str(target)]
         print("[%s] === 第 %d/%d 轮 ===" % (now(), i, rounds), flush=True)
         try:
-            r = subprocess.run(cmd, cwd=ROOT, timeout=arg_timeout(wait_max))
+            r = subprocess.run(cmd, cwd=ROOT, timeout=arg_timeout(wait_max),
+                               capture_output=True, text=True,
+                               encoding="utf-8", errors="replace")
         except subprocess.TimeoutExpired:
             print("  轮次超时，跳过")
             fail_rounds += 1
             errors.append("轮次超时")
             continue
+
+        if r.stdout:
+            print(r.stdout, end="", flush=True)
+        if r.stderr and r.stderr.strip():
+            print("--- stderr（便于排查崩溃）---", flush=True)
+            print(r.stderr[-4000:], flush=True)
 
         st = read_round_state()
         rvotes = st.get("votes") or {}
@@ -169,12 +177,21 @@ def main():
             if "轮成功" in line or "轮失败" in line:
                 last_line = line
                 break
-        if r.returncode == 0 and (st.get("ok_rounds") or 0) > 0:
+        # 判定标准：以「本轮真的投出去了几票」为准，不强依赖退出码。
+        # 收尾阶段清理浏览器可能让进程以非 0 退出（甚至被信号终止），
+        # 只要票已经写进云端就算成功。
+        got = sum(int(v) for v in rvotes.values())
+        if (st.get("ok_rounds") or 0) > 0 or got > 0:
             ok_rounds += 1
             print("  OK：%s" % last_line)
+            if r.returncode != 0:
+                print("  （进程退出码 %d，但本轮已投出 %d 票，按成功计）"
+                      % (r.returncode, got))
         else:
             fail_rounds += 1
             err = scan_error(tail_log(200)) or (last_line or "未知失败")
+            if r.returncode != 0:
+                err += "（退出码 %d）" % r.returncode
             errors.append(err)
             print("  FAIL：%s" % err)
 

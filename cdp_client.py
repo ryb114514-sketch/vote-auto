@@ -484,8 +484,11 @@ class Chrome:
             return 0
         if not IS_WIN:
             try:
-                r = subprocess.run(["pgrep", "-fc", self.user_data_dir],
-                                   capture_output=True, timeout=15)
+                # 与 _kill_by_profile 一致：只数 Chrome（--user-data-dir=<profile>），
+                # 否则会把带 --profile-dir 参数的脚本自身算进去
+                r = subprocess.run(
+                    ["pgrep", "-fc", "--user-data-dir=" + str(self.user_data_dir)],
+                    capture_output=True, timeout=15)
                 return int((r.stdout or b"0").decode("utf-8", "ignore").strip() or 0)
             except Exception:
                 return 0
@@ -515,12 +518,16 @@ class Chrome:
         if not self.user_data_dir:
             return
         if not IS_WIN:
-            for cmd in (["pkill", "-9", "-f", self.user_data_dir],):
-                try:
-                    subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=timeout)
-                except Exception:
-                    pass
+            # 只匹配 Chrome 自己的 --user-data-dir=<profile>，绝不能用裸路径：
+            # autolike.py 的 --profile-dir /xxx/profile 命令行里含同一段路径，
+            # 用裸路径 pkill -9 -f 会把脚本自己（和父进程）一起杀掉。
+            pat = "--user-data-dir=" + str(self.user_data_dir)
+            try:
+                subprocess.run(["pkill", "-9", "-f", pat],
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=timeout)
+            except Exception:
+                pass
             return
         raw = str(self.user_data_dir).replace("/", "\\").lower()
         # 构造 PowerShell 过滤：-like '*{原始路径}*'
