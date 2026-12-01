@@ -1,0 +1,26 @@
+{
+  "updated": "2026-12-01 09:40:16",
+  "updated_ts": 1796089216,
+  "run_rounds": 2,
+  "run_ok": 0,
+  "run_fail": 2,
+  "run_votes": 0,
+  "cum_rounds": 11,
+  "cum_votes": 15,
+  "per_work": {
+    "东方智教": 5,
+    "京校小升初情报网": 2,
+    "北京文旅百事通": 2,
+    "学情助手": 1,
+    "苍龙辅师": 4,
+    "因材 · 政治分层作业助手": 1
+  },
+  "last_run_votes": {},
+  "target_votes": 600,
+  "target_reached": false,
+  "target_now": 557,
+  "error": "",
+  "runner": "github-actions",
+  "duration": 308,
+  "closed": true
+}
