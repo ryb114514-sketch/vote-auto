@@ -48,6 +48,15 @@
 8. 达到目标值要能自停：脚本读到目标就退出，workflow 再用 GitHub API 把定时任务
    置为 disabled（PUT /repos/{owner}/{repo}/actions/workflows/xxx.yml/disable），
    避免空转烧额度。
+9. 一定要能识别「业务已经结束」这类终点信号，而不是当成失败反复重试。
+   比如页面出现"活动已截止 / CLOSED / 售罄"，脚本应立即收工、退出码用一个
+   专门的值（如 4），workflow 收到后同样自动停用定时任务。
+   实测：没有这条时，一次定时运行会白跑 4 轮、每轮等 45 秒；
+   加上后 6 秒就结束并自停。
+10. 敏感值不能进日志：调试用的诊断输出（URL、请求体）常会带分享码/令牌，
+    而日志会被回写到公开仓库。所有落地到文件/网页的字符串都要先脱敏
+    （把 sharecode=xxx、token=xxx 这类参数值替换成 ***），并在提交前
+    用 grep 全仓扫一遍确认没有残留。
 
 【交付物】
 1. 可以直接推送的仓库结构（含 .gitignore，排除日志、状态、临时文件、本地调试产物）
@@ -76,8 +85,9 @@
 | 数据分支 | `data` | `state.json` + `log.txt` |
 | 定时 | `*/5 * * * *` | 每 5 分钟一批，每批 4 轮 |
 | Secrets | `VOTE_URL` / `VOTE_URL_TMPL` | 投票页地址，代码里不出现分享码 |
+| 本地敏感值 | 同目录 `.env`（已 gitignore） | 本地跑时读它，云端读 Secrets |
 | 配置 | `config.json` | `target_votes` / `rounds` / `wait_min` / `wait_max` |
-| 自停 | 达标后调用 Actions API disable | 不空转 |
+| 自停 | 达标 / 投票截止后调 Actions API disable | 不空转 |
 
 ## 一次运行的耗时构成（实测）
 
