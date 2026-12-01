@@ -122,6 +122,7 @@ def main():
     votes = {}
     errors = []
     reached = False
+    closed = False
     target_now = 0
     t0 = time.time()
 
@@ -169,6 +170,12 @@ def main():
             target_now = int(st.get("target_now") or 0)
             print("  ★ 已达到目标票数 %d / %d，本次运行立即结束" % (target_now, target))
             break
+        # 投票通道已关闭：这是终点而不是失败，同样要停掉定时任务
+        if st.get("closed"):
+            reached = True
+            closed = True
+            print("  ★ 投票通道已关闭，本次运行结束（并会自动停用定时任务）")
+            break
         if st.get("target_now"):
             target_now = int(st["target_now"])
 
@@ -213,6 +220,7 @@ def main():
         "last_run_votes": votes,
         "target_votes": target,
         "target_reached": bool(reached) or bool(prev.get("target_reached")),
+        "closed": bool(closed) or bool(prev.get("closed")),
         "target_now": target_now or int(prev.get("target_now") or 0),
         "error": "；".join(dict.fromkeys([e for e in errors if e]))[:300],
         "runner": os.environ.get("GITHUB_RUN_ID", "") and "github-actions" or "shell",
@@ -225,7 +233,7 @@ def main():
 
     print("[%s] 汇总：成功 %d 轮 / 失败 %d 轮 / 本次 %d 票 / 累计 %d 票 / 用时 %ds%s" % (
         now(), ok_rounds, fail_rounds, out["run_votes"], out["cum_votes"], out["duration"],
-        "｜已达目标" if reached else ""))
+        "｜投票已截止" if closed else ("｜已达目标" if reached else "")))
 
     if reached:
         return 4

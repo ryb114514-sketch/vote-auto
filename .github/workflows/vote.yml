@@ -105,7 +105,7 @@ jobs:
             data
           echo "已回写"
 
-      - name: 达到目标票数 → 停用定时任务
+      - name: 达到目标 / 投票截止 → 停用定时任务
         if: steps.vote.outputs.reached == 'true'
         run: |
           curl -sS -X PUT \

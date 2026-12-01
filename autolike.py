@@ -91,6 +91,9 @@ LOAD_TIMEOUT = 60
 ALIGN_MAX_TRY = 8
 LAUNCH_RETRY = 3
 
+# 页面出现「VOTING CLOSED / 投票已截止」时用它作为本轮说明，主循环据此收工
+CLOSED_NOTE = "投票已截止"
+
 # ============================================================ 日志
 _stop_flag = False
 
@@ -779,7 +782,10 @@ def run_round(args, round_no, rng):
         sess = Session(chrome, cdp)
 
         # ---------- 页面就绪 ----------
-        state = wait_view(sess, ["v-login", "v-geo", "v-vote"])
+        state = wait_view(sess, ["v-login", "v-geo", "v-vote", "v-closed"])
+        if state and state["view"] == "v-closed":
+            log("投票通道已关闭（页面显示 VOTING CLOSED），无需再投", "WARN")
+            return None, False, CLOSED_NOTE
         diag = ""
         if not state:
             # 云端 relay 到国内站点时首屏可能偶发超时（实测同一份代码
@@ -792,8 +798,11 @@ def run_round(args, round_no, rng):
             except Exception:
                 pass
             sleep_until(time.time() + 3)
-            state = wait_view(sess, ["v-login", "v-geo", "v-vote"],
+            state = wait_view(sess, ["v-login", "v-geo", "v-vote", "v-closed"],
                               timeout=LOAD_TIMEOUT + 30)
+        if state and state["view"] == "v-closed":
+            log("投票通道已关闭（页面显示 VOTING CLOSED），无需再投", "WARN")
+            return None, False, CLOSED_NOTE
         if not state:
             return None, False, "页面加载超时（未进入登录/投票视图）｜" + diag
         if state["view"] == "v-geo":
@@ -1004,7 +1013,7 @@ def main():
     _votes.clear()
     _stats.update({"round": 0, "ok_rounds": 0, "fail_rounds": 0, "total_votes": 0,
                    "target_votes": int(getattr(args, "target_votes", 0) or 0),
-                   "target_reached": False, "target_now": 0})
+                   "target_reached": False, "target_now": 0, "closed": False})
     write_state()
     # 默认无头运行：完全不弹窗，不打扰桌面操作
     # 加 --windowed 则显示全屏窗口（等待期间自动最小化）
@@ -1036,6 +1045,13 @@ def main():
             # ---- 本轮：开启全新无痕窗口（全新评委编号 → 全新 3 张票）----
             session, ok, note = run_round(args, rno, rng)
             # 目标模式达成：直接收工，不计为本轮失败
+            if note == CLOSED_NOTE:
+                # 投票通道已关闭：这是"终点"而不是"失败"，直接收工
+                _stats["closed"] = True
+                write_state()
+                log("投票通道已关闭，脚本结束（已投出的票仍然有效）")
+                rno -= 1          # 这一轮没有真正投票，不计轮次
+                break
             if isinstance(note, str) and note.startswith("__TARGET_REACHED__"):
                 parts = note.split("|")
                 try:

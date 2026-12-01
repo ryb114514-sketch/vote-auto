@@ -229,7 +229,10 @@
     }
 
     // 告警
-    if (state.target_reached)
+    if (state.closed)
+      showBanner("投票通道已关闭（页面显示 VOTING CLOSED）。定时任务已自动停用，"
+        + "已投出的票全部有效，正常计入统计。此面板保留为历史记录。", "ok");
+    else if (state.target_reached)
       showBanner("★ 已达成目标：东方智教 <b>" + tn + " / " + tv + "</b> 票，定时任务已自动停用。"
         + "若想继续投，把 <code>config.json</code> 里的 target_votes 调高后重启任务。", "ok");
     else if (state.error) showBanner("最近一次运行有异常：<b>" + esc(state.error) + "</b>", "err");
