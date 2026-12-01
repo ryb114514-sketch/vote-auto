@@ -52,12 +52,29 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdp_client as C
 
 # ============================================================ 配置
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-# 投票页地址。优先读环境变量 VOTE_URL，便于云端用 Secret 注入而不写死在仓库里：
+# 投票页地址：不写死在代码里（仓库可能是公开的）。
+# 优先级：环境变量 VOTE_URL > 同目录 .env 文件里的 VOTE_URL。
 #   VOTE_URL=https://xxx/like.html?sharecode=XXXX&m=pub5
-URL = os.environ.get("VOTE_URL") or \
-    "https://contest-scoring-77455.app.workbuddy.host/like.html?sharecode=DFLEPNYU4R&m=pub5"
+def _load_env_file():
+    """极简 .env 读取（KEY=VALUE 一行一个），只补充尚未设置的变量。"""
+    p = os.path.join(BASE_DIR, ".env")
+    if not os.path.isfile(p):
+        return
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except Exception:
+        pass
+
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+_load_env_file()
+URL = os.environ.get("VOTE_URL") or ""
 
 CLICK_X = 1520        # 目标点击位置（屏幕物理坐标）
 CLICK_Y = 1430
@@ -453,6 +470,14 @@ def wait_view(session, names, timeout=LOAD_TIMEOUT):
         return None
 
 
+def mask_url(s):
+    """把网址里的敏感参数值打码 —— 日志会被回写到公开仓库，不能带分享码。"""
+    if not s:
+        return ""
+    return re.sub(r"((?:sharecode|token|key|code|sign)=)[^&\"'\s]+", r"\1***", str(s),
+                  flags=re.I)
+
+
 def page_diag(cdp):
     """页面加载失败时的现场快照：URL、readyState、已渲染的视图、可见文字。"""
     js = r"""(() => {
@@ -468,9 +493,9 @@ def page_diag(cdp):
       } catch (e) { return 'diag-fail:' + e; }
     })()"""
     try:
-        return cdp.evaluate(js) or ""
+        return mask_url(cdp.evaluate(js) or "")
     except Exception as e:
-        return "diag-error:%s" % e
+        return "diag-error:%s" % mask_url(str(e))
 
 
 def wait_idle(session, timeout=20):
@@ -973,6 +998,8 @@ def run_round(args, round_no, rng):
 # ============================================================ 主循环
 def main():
     ap = argparse.ArgumentParser(description="点赞投票自动化")
+    ap.add_argument("--url", default=None,
+                    help="投票页地址（也可用环境变量 VOTE_URL 或同目录 .env 文件）")
     ap.add_argument("--max-cycles", type=int, default=0, help="最多执行轮数，0=无限")
     ap.add_argument("--dry-run", action="store_true", help="只验证定位与对齐，不实际投票")
     ap.add_argument("--once-vote", action="store_true", help="每轮只投 1 票，不投满 3 票")
@@ -1022,11 +1049,21 @@ def main():
         # 云端多实例隔离：每个实例用独立 profile，互不干扰
         globals()["PROFILE_DIR"] = os.path.abspath(args.profile_dir)
         log("  Profile  : %s" % PROFILE_DIR)
+    # 投票地址：命令行 > 环境变量 > .env（代码里不留任何分享码）
+    global URL
+    if args.url:
+        URL = args.url
+    if not URL:
+        log("未配置投票页地址。请任选一种方式：", "ERROR")
+        log("  1) 命令行参数 --url \"https://.../like.html?sharecode=xxx&m=pub5\"", "ERROR")
+        log("  2) 环境变量 VOTE_URL=...", "ERROR")
+        log("  3) 在脚本同目录建 .env 文件，写一行 VOTE_URL=...", "ERROR")
+        return
     log("=" * 66)
     log("点赞投票自动化启动")
     log("  运行模式 : %s" % ("无头（不弹窗，不影响桌面操作）" if args.headless
                              else "前台全屏窗口（等待期自动最小化）"))
-    log("  目标页面 : %s" % URL)
+    log("  目标页面 : %s" % mask_url(URL))
     log("  点击坐标 : 屏幕物理 (%d, %d)" % (CLICK_X, CLICK_Y))
     log("  每轮投票 : %s + 随机 %d 个（苍龙辅师 权重 %d，其余 %d）" % (
         "、".join(FIXED_WORKS), RANDOM_WORKS,

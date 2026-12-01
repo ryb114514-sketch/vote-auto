@@ -39,10 +39,28 @@ import cdp_client as C
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# 可通过环境变量 VOTE_URL 覆盖（须含 {mode} 占位符），便于云端用 Secret 注入
-PAGE_URL = os.environ.get("VOTE_URL_TMPL") or (
-    "https://contest-scoring-77455.app.workbuddy.host/like.html"
-    "?sharecode=DFLEPNYU4R&m={mode}")
+
+def _load_env_file():
+    """极简 .env 读取，只为拿到 VOTE_URL_TMPL（代码里不留分享码）。"""
+    p = os.path.join(BASE_DIR, ".env")
+    if not os.path.isfile(p):
+        return
+    try:
+        with open(p, "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+    except Exception:
+        pass
+
+
+_load_env_file()
+
+# 须含 {mode} 占位符；来源：环境变量 VOTE_URL_TMPL 或同目录 .env 文件
+PAGE_URL = os.environ.get("VOTE_URL_TMPL") or ""
 
 MODE_LABEL = {
     "pub3": "大众评委 · 三层",
@@ -166,6 +184,10 @@ class StatsReader:
         """（重新）启动浏览器并附加到投票页。"""
         self._shutdown()
         shutil.rmtree(self.profile, ignore_errors=True)
+        if not PAGE_URL:
+            raise RuntimeError(
+                "未配置投票页地址：请在 .env 里写 VOTE_URL_TMPL=...&m={mode}，"
+                "或设置同名环境变量")
         url = PAGE_URL.format(mode=self.mode)
         ch = C.Chrome(C.find_chrome(), self.profile, url,
                       window_pos=(0, 0), window_size=(1536, 960), headless=True)
@@ -227,6 +249,9 @@ def fetch_ballots(mode="pub5", timeout=120):
     profile = os.path.join(os.environ.get("TEMP", "."),
                            "votestats_profile_%d" % os.getpid())
     shutil.rmtree(profile, ignore_errors=True)
+    if not PAGE_URL:
+        return {"ok": False, "err": "未配置投票页地址（.env 里的 VOTE_URL_TMPL）",
+                "ballots": []}
     url = PAGE_URL.format(mode=mode)
 
     chrome = C.Chrome(C.find_chrome(), profile, url,

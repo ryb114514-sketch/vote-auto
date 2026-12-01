@@ -21,3 +21,7 @@ vote-cloud.zip
 面板预览.png
 cloud/gh_device_login.py
 guitest.py
+
+# 本地敏感配置（投票页地址等），绝不入库
+.env
+.env.*
