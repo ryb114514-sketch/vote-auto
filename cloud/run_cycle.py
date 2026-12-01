@@ -233,8 +233,8 @@ def main():
 
 
 def arg_timeout(wait_max):
-    """单轮超时：投票本身 25s×3 + 等待 + 启动，给足余量。"""
-    return max(120, wait_max + 120)
+    """单轮超时：启动 + 页面加载（可能重试一次）+ 3 票 + 等待，给足余量。"""
+    return max(240, wait_max + 210)
 
 
 if __name__ == "__main__":

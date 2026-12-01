@@ -87,7 +87,7 @@ STATE_FILE = os.path.join(BASE_DIR, "autolike_state.json")
 WINDOW_POS = (0, 0)
 WINDOW_SIZE = (1536, 960)   # 逻辑尺寸；200% 缩放下实际 3072×1920 物理像素
 
-LOAD_TIMEOUT = 45
+LOAD_TIMEOUT = 60
 ALIGN_MAX_TRY = 8
 LAUNCH_RETRY = 3
 
@@ -450,6 +450,26 @@ def wait_view(session, names, timeout=LOAD_TIMEOUT):
         return None
 
 
+def page_diag(cdp):
+    """页面加载失败时的现场快照：URL、readyState、已渲染的视图、可见文字。"""
+    js = r"""(() => {
+      try {
+        const views = [...document.querySelectorAll('[id^="v-"]')].map(e => e.id);
+        const body = document.body ? document.body.innerText : '';
+        return JSON.stringify({
+          url: location.href.slice(0, 110),
+          rs: document.readyState,
+          views: views.join(','),
+          txt: body.replace(/\s+/g, ' ').slice(0, 140)
+        });
+      } catch (e) { return 'diag-fail:' + e; }
+    })()"""
+    try:
+        return cdp.evaluate(js) or ""
+    except Exception as e:
+        return "diag-error:%s" % e
+
+
 def wait_idle(session, timeout=20):
     """等待页面写库忙状态结束。
 
@@ -760,8 +780,22 @@ def run_round(args, round_no, rng):
 
         # ---------- 页面就绪 ----------
         state = wait_view(sess, ["v-login", "v-geo", "v-vote"])
+        diag = ""
         if not state:
-            return None, False, "页面加载超时（未进入登录/投票视图）"
+            # 云端 relay 到国内站点时首屏可能偶发超时（实测同一份代码
+            # 有时 4 秒进页面、有时 45 秒还没渲染）。重新加载再等一轮，
+            # 并打印诊断信息，便于区分「网络没通」和「被围栏拦」。
+            diag = page_diag(cdp)
+            log("页面加载超时（%s），重新加载后重试…" % diag, "WARN")
+            try:
+                cdp.evaluate("location.reload()")
+            except Exception:
+                pass
+            sleep_until(time.time() + 3)
+            state = wait_view(sess, ["v-login", "v-geo", "v-vote"],
+                              timeout=LOAD_TIMEOUT + 30)
+        if not state:
+            return None, False, "页面加载超时（未进入登录/投票视图）｜" + diag
         if state["view"] == "v-geo":
             log("遇到地理围栏拦截（需现场定位或口令），本轮跳过", "WARN")
             return None, False, "地理围栏拦截"
